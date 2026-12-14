@@ -1,25 +1,33 @@
--- SIMcloud fulfilment state, provider identifiers and atomic worker claims.
-alter type public.transaction_fulfilment_status add value if not exists 'submitting';
-
+-- SIMcloud fulfilment metadata and atomic worker claims.
+-- A separate text state avoids requiring a new PostgreSQL enum value.
 alter table public.transactions
   add column if not exists meter_number text,
   add column if not exists provider_request_id text,
   add column if not exists provider_order_id text,
   add column if not exists provider_client_reference text,
   add column if not exists provider_service text,
+  add column if not exists provider_submission_state text not null default 'not_started'
+    check (provider_submission_state in ('not_started', 'submitting', 'submitted', 'unknown')),
   add column if not exists delivery_details jsonb,
   add column if not exists fulfilment_error text,
   add column if not exists fulfilment_attempted_at timestamptz,
   add column if not exists fulfilled_at timestamptz,
   add column if not exists next_status_check_at timestamptz;
 
+drop index if exists public.transactions_provider_request_uidx;
+drop index if exists public.transactions_provider_order_uidx;
+
 create unique index if not exists transactions_provider_request_uidx
-  on public.transactions(provider_request_id)
+  on public.transactions(provider_service, provider_request_id)
   where provider_request_id is not null;
 
 create unique index if not exists transactions_provider_order_uidx
-  on public.transactions(provider_order_id)
+  on public.transactions(provider_service, provider_order_id)
   where provider_order_id is not null;
+
+create index if not exists transactions_fulfilment_due_idx
+  on public.transactions(next_status_check_at)
+  where payment_status = 'paid' and fulfilment_status = 'pending';
 
 create or replace function public.claim_paid_topup(p_reference text)
 returns setof public.transactions
@@ -33,10 +41,11 @@ as $$
     where reference = p_reference
       and payment_status = 'paid'
       and fulfilment_status = 'not_submitted'
+      and provider_submission_state = 'not_started'
     for update skip locked
   )
   update public.transactions as t
-  set fulfilment_status = 'submitting',
+  set provider_submission_state = 'submitting',
       fulfilment_attempted_at = now(),
       updated_at = now()
   from candidate

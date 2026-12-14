@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { SimcloudError, simcloudRequest } from "@/lib/simcloud";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 type Topup = {
   id: string;
   reference: string;
@@ -11,9 +14,9 @@ type Topup = {
   network: string | null;
   product_id: number | null;
   amount: number;
-  currency: string;
   payment_status: string;
   fulfilment_status: string;
+  provider_submission_state: string;
   provider_request_id: string | null;
   provider_order_id: string | null;
   provider_client_reference: string | null;
@@ -61,15 +64,17 @@ async function submitPaidTransaction(admin: ReturnType<typeof createSupabaseAdmi
       if (response.status !== "success" || !response.request_id) {
         throw new Error("SIMcloud did not return a valid recharge request ID.");
       }
-      await admin.from("transactions").update({
+      const { error } = await admin.from("transactions").update({
         fulfilment_status: "pending",
+        provider_submission_state: "submitted",
         provider_service: row.service,
         provider_request_id: String(response.request_id),
         provider_client_reference: response.reference ?? row.reference,
         next_status_check_at: nextPoll(20),
         fulfilment_error: null,
         updated_at: nowIso(),
-      }).eq("id", row.id).eq("fulfilment_status", "submitting");
+      }).eq("id", row.id).eq("provider_submission_state", "submitting");
+      if (error) throw error;
       return "submitted";
     }
 
@@ -88,15 +93,17 @@ async function submitPaidTransaction(admin: ReturnType<typeof createSupabaseAdmi
       if (!["success", "pending"].includes(String(response.status))) {
         throw new Error("SIMcloud did not accept the electricity order.");
       }
-      await admin.from("transactions").update({
+      const { error } = await admin.from("transactions").update({
         fulfilment_status: "pending",
+        provider_submission_state: "submitted",
         provider_service: "electricity",
         provider_order_id: response.order_id ? String(response.order_id) : null,
         provider_client_reference: response.client_reference ?? row.reference,
         next_status_check_at: nextPoll(20),
         fulfilment_error: null,
         updated_at: nowIso(),
-      }).eq("id", row.id).eq("fulfilment_status", "submitting");
+      }).eq("id", row.id).eq("provider_submission_state", "submitting");
+      if (error) throw error;
       return "submitted";
     }
 
@@ -112,25 +119,28 @@ async function submitPaidTransaction(admin: ReturnType<typeof createSupabaseAdmi
     if (response.status !== "success" || !response.order_id) {
       throw new Error("SIMcloud did not return a valid voucher order ID.");
     }
-    await admin.from("transactions").update({
+    const { error } = await admin.from("transactions").update({
       fulfilment_status: "pending",
+      provider_submission_state: "submitted",
       provider_service: "vas",
       provider_order_id: String(response.order_id),
       provider_client_reference: response.transaction_id ?? row.reference,
       next_status_check_at: nextPoll(20),
       fulfilment_error: null,
       updated_at: nowIso(),
-    }).eq("id", row.id).eq("fulfilment_status", "submitting");
+    }).eq("id", row.id).eq("provider_submission_state", "submitting");
+    if (error) throw error;
     return "submitted";
   } catch (error) {
     // An uncertain POST outcome is never resubmitted automatically.
     const definitiveRejection = error instanceof SimcloudError && error.statusCode === 400;
     await admin.from("transactions").update({
       fulfilment_status: definitiveRejection ? "failed" : "manual_review",
+      provider_submission_state: "unknown",
       fulfilment_error: error instanceof Error ? error.message.slice(0, 500) : "Unknown provider submission error.",
       next_status_check_at: null,
       updated_at: nowIso(),
-    }).eq("id", row.id).eq("fulfilment_status", "submitting");
+    }).eq("id", row.id).eq("provider_submission_state", "submitting");
     return definitiveRejection ? "failed" : "manual_review";
   }
 }
@@ -145,19 +155,15 @@ async function checkPendingTransaction(admin: ReturnType<typeof createSupabaseAd
       );
       if (result.status === "delivered") {
         await admin.from("transactions").update({
-          fulfilment_status: "successful",
-          fulfilled_at: nowIso(),
-          next_status_check_at: null,
-          fulfilment_error: null,
-          delivery_details: { provider_status: result.status },
-          updated_at: nowIso(),
+          fulfilment_status: "successful", fulfilled_at: nowIso(),
+          next_status_check_at: null, fulfilment_error: null,
+          delivery_details: { provider_status: result.status }, updated_at: nowIso(),
         }).eq("id", row.id).eq("fulfilment_status", "pending");
         return "successful";
       }
       if (result.status === "failed") {
         await admin.from("transactions").update({
-          fulfilment_status: "failed",
-          next_status_check_at: null,
+          fulfilment_status: "failed", next_status_check_at: null,
           fulfilment_error: result.error ?? "SIMcloud reported that the recharge failed.",
           updated_at: nowIso(),
         }).eq("id", row.id).eq("fulfilment_status", "pending");
@@ -170,10 +176,8 @@ async function checkPendingTransaction(admin: ReturnType<typeof createSupabaseAd
       );
       if (result.status === "success") {
         await admin.from("transactions").update({
-          fulfilment_status: "successful",
-          fulfilled_at: nowIso(),
-          next_status_check_at: null,
-          fulfilment_error: null,
+          fulfilment_status: "successful", fulfilled_at: nowIso(),
+          next_status_check_at: null, fulfilment_error: null,
           delivery_details: {
             entry_instructions: result.entry_instructions ?? null,
             recharge_pin_information: result.recharge_pin_information ?? [],
@@ -185,8 +189,7 @@ async function checkPendingTransaction(admin: ReturnType<typeof createSupabaseAd
       }
       if (result.status === "failed" || result.status === "cancelled") {
         await admin.from("transactions").update({
-          fulfilment_status: "failed",
-          next_status_check_at: null,
+          fulfilment_status: "failed", next_status_check_at: null,
           fulfilment_error: result.message ?? "SIMcloud reported that the electricity order failed.",
           delivery_details: { transaction_details: result.transaction_details ?? null },
           updated_at: nowIso(),
@@ -200,19 +203,15 @@ async function checkPendingTransaction(admin: ReturnType<typeof createSupabaseAd
       );
       if (result.process_status === "Completed" && result.status === "success") {
         await admin.from("transactions").update({
-          fulfilment_status: "successful",
-          fulfilled_at: nowIso(),
-          next_status_check_at: null,
-          fulfilment_error: null,
-          delivery_details: { vouchers: result.vouchers ?? [] },
-          updated_at: nowIso(),
+          fulfilment_status: "successful", fulfilled_at: nowIso(),
+          next_status_check_at: null, fulfilment_error: null,
+          delivery_details: { vouchers: result.vouchers ?? [] }, updated_at: nowIso(),
         }).eq("id", row.id).eq("fulfilment_status", "pending");
         return "successful";
       }
       if (result.process_status === "Failed" || result.status === "failed") {
         await admin.from("transactions").update({
-          fulfilment_status: "failed",
-          next_status_check_at: null,
+          fulfilment_status: "failed", next_status_check_at: null,
           fulfilment_error: result.message ?? "SIMcloud reported that the voucher order failed.",
           updated_at: nowIso(),
         }).eq("id", row.id).eq("fulfilment_status", "pending");
@@ -221,8 +220,7 @@ async function checkPendingTransaction(admin: ReturnType<typeof createSupabaseAd
     }
 
     await admin.from("transactions").update({
-      next_status_check_at: nextPoll(45),
-      updated_at: nowIso(),
+      next_status_check_at: nextPoll(45), updated_at: nowIso(),
     }).eq("id", row.id).eq("fulfilment_status", "pending");
     return "pending";
   } catch (error) {
@@ -244,13 +242,24 @@ export async function GET(request: NextRequest) {
   try {
     const admin = createSupabaseAdminClient();
     const summary = { submitted: 0, successful: 0, failed: 0, pending: 0, manual_review: 0 };
-    const { data: queue, error: queueError } = await admin
-      .from("transactions")
-      .select("reference")
-      .eq("payment_status", "paid")
+
+    // A worker crash after claiming but before recording a provider response is
+    // ambiguous. Move stale claims to manual review rather than resubmitting.
+    await admin.from("transactions").update({
+      fulfilment_status: "manual_review",
+      provider_submission_state: "unknown",
+      fulfilment_error: "Worker stopped during provider submission; reconcile with SIMcloud before any retry.",
+      updated_at: nowIso(),
+    }).eq("payment_status", "paid")
       .eq("fulfilment_status", "not_submitted")
-      .order("created_at", { ascending: true })
-      .limit(10);
+      .eq("provider_submission_state", "submitting")
+      .lt("fulfilment_attempted_at", new Date(Date.now() - 5 * 60_000).toISOString());
+
+    const { data: queue, error: queueError } = await admin
+      .from("transactions").select("reference")
+      .eq("payment_status", "paid").eq("fulfilment_status", "not_submitted")
+      .eq("provider_submission_state", "not_started")
+      .order("created_at", { ascending: true }).limit(10);
     if (queueError) throw queueError;
 
     for (const item of queue ?? []) {
