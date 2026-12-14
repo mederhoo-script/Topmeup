@@ -7,19 +7,17 @@ type DataProduct = {
   network_name?: string;
   description: string;
   groupname?: string;
-  amount: number;
-  sellvalue?: number;
+  amount: number | string;
+  sellvalue?: number | string;
 };
-
 type VoucherProduct = {
   product_id: number;
   voucher_type: string;
   slug?: string;
   default_amount?: number;
   available_amounts: number[];
-  logo_url?: string;
+  logo_url?: string | null;
 };
-
 type CatalogueResponse<T> = {
   status: string;
   products?: T[];
@@ -43,13 +41,20 @@ export async function GET() {
     }
 
     const dataProducts = Array.isArray(dataResult.products)
-      ? dataResult.products.filter(
-          (item) =>
-            Number.isInteger(item.product_id) &&
-            typeof item.network === "string" &&
-            typeof item.description === "string" &&
-            Number.isFinite(item.amount),
-        )
+      ? dataResult.products
+          .filter(
+            (item) =>
+              Number.isInteger(item.product_id) &&
+              typeof item.network === "string" &&
+              typeof item.description === "string" &&
+              Number.isFinite(Number(item.amount)) &&
+              Number.isFinite(Number(item.sellvalue ?? item.amount)),
+          )
+          .map((item) => ({
+            ...item,
+            amount: Number(item.amount),
+            sellvalue: Number(item.sellvalue ?? item.amount),
+          }))
       : [];
 
     const voucherProducts = Array.isArray(voucherResult.products)
@@ -57,7 +62,8 @@ export async function GET() {
           (item) =>
             Number.isInteger(item.product_id) &&
             typeof item.voucher_type === "string" &&
-            Array.isArray(item.available_amounts),
+            Array.isArray(item.available_amounts) &&
+            item.available_amounts.every((amount) => Number.isFinite(amount) && amount > 0),
         )
       : [];
 

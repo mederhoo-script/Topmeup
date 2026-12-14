@@ -67,8 +67,8 @@ export async function POST(request: NextRequest) {
   if (!isUuid(idempotencyKey)) {
     return NextResponse.json({ error: "A valid checkout idempotency key is required." }, { status: 400 });
   }
-  if (!Number.isFinite(amount) || amount < 2 || amount > 1000 || !Number.isInteger(amount)) {
-    return NextResponse.json({ error: "Enter a whole-rand amount between R2 and R1,000." }, { status: 400 });
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 10000 || Math.round(amount * 100) !== amount * 100) {
+    return NextResponse.json({ error: "Enter a valid amount with no more than two decimal places." }, { status: 400 });
   }
   if ((service === "airtime" || service === "data") && !isSouthAfricanMobile(recipient)) {
     return NextResponse.json({ error: "Enter a valid South African mobile number." }, { status: 400 });
@@ -79,8 +79,8 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
-  if (service === "electricity" && (amount < 11 || amount > 1000)) {
-    return NextResponse.json({ error: "Electricity purchases must be between R11 and R1,000." }, { status: 400 });
+  if (service === "electricity" && (!Number.isInteger(amount) || amount < 11 || amount > 1000)) {
+    return NextResponse.json({ error: "Electricity purchases must be whole-rand amounts between R11 and R1,000." }, { status: 400 });
   }
   if (service === "airtime" && amount > 999) {
     return NextResponse.json({ error: "Airtime purchases cannot exceed R999." }, { status: 400 });
