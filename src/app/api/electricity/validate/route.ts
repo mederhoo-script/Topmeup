@@ -23,9 +23,9 @@ export async function POST(request: NextRequest) {
       ? body.meterNumber.replace(/[\s-]/g, "")
       : "";
 
-  if (!/^\d{1,30}$/.test(meterNumber)) {
+  if (!/^[A-Za-z0-9]{1,50}$/.test(meterNumber)) {
     return NextResponse.json(
-      { error: "Enter a valid meter number using digits only." },
+      { error: "Enter a valid meter number." },
       { status: 400 },
     );
   }

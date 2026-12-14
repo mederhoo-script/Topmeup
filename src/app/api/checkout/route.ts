@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
   if ((service === "airtime" || service === "data") && !isSouthAfricanMobile(recipient)) {
     return NextResponse.json({ error: "Enter a valid South African mobile number." }, { status: 400 });
   }
-  if (service === "electricity" && (!/^\d{1,30}$/.test(meterNumber) || !isSouthAfricanMobile(recipient))) {
+  if (service === "electricity" && (!/^[A-Za-z0-9]{1,50}$/.test(meterNumber) || !isSouthAfricanMobile(recipient))) {
     return NextResponse.json(
       { error: "Enter a valid meter number and a South African mobile number for order updates." },
       { status: 400 },
