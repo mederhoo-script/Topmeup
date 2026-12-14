@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRight, Check, ChevronDown, Clock3, CreditCard, Gift, Headphones, Menu, ShieldCheck, Smartphone, Zap } from "lucide-react";
+import { ArrowRight, ChevronDown, Clock3, CreditCard, Gift, Headphones, Menu, ShieldCheck, Smartphone, Zap } from "lucide-react";
 
 type Service = "airtime" | "data" | "electricity" | "vouchers";
 
