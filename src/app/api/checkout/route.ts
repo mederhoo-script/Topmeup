@@ -8,13 +8,14 @@ type CheckoutInput = {
   service?: unknown;
   email?: unknown;
   recipient?: unknown;
+  meterNumber?: unknown;
   network?: unknown;
   amount?: unknown;
   productId?: unknown;
   idempotencyKey?: unknown;
 };
 type Service = "airtime" | "data" | "electricity" | "voucher";
-type DataProduct = { product_id: number; network: string; amount: number; sellvalue?: number };
+type DataProduct = { product_id: number; network: string; amount: number | string; sellvalue?: number | string };
 type VoucherProduct = { product_id: number; available_amounts: number[] };
 
 function isEmail(value: string) {
@@ -22,6 +23,12 @@ function isEmail(value: string) {
 }
 function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+function normaliseNetwork(value: string) {
+  return value.trim().toLowerCase().replace(/^(pd-|p-)/, "").replace(/cell-c|cell c/g, "cellc");
+}
+function isSouthAfricanMobile(value: string) {
+  return /^(?:0|\+27|27)?[0-9]{9}$/.test(value.replace(/[\s-]/g, ""));
 }
 
 export async function POST(request: NextRequest) {
@@ -46,6 +53,8 @@ export async function POST(request: NextRequest) {
   const service = requestedService as Service;
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
   const recipient = typeof input.recipient === "string" ? input.recipient.trim() : "";
+  const meterNumber =
+    typeof input.meterNumber === "string" ? input.meterNumber.replace(/[\s-]/g, "") : "";
   const network = typeof input.network === "string" ? input.network.trim().toLowerCase() : "";
   const amount = typeof input.amount === "number" ? input.amount : Number(input.amount);
   const productId = Number(input.productId);
@@ -61,23 +70,23 @@ export async function POST(request: NextRequest) {
   if (!Number.isFinite(amount) || amount < 2 || amount > 1000 || !Number.isInteger(amount)) {
     return NextResponse.json({ error: "Enter a whole-rand amount between R2 and R1,000." }, { status: 400 });
   }
-  if (service !== "voucher" && !recipient) {
-    return NextResponse.json({ error: "A recipient is required." }, { status: 400 });
-  }
-  if ((service === "airtime" || service === "data") && !/^\+?[0-9\s-]{9,18}$/.test(recipient)) {
+  if ((service === "airtime" || service === "data") && !isSouthAfricanMobile(recipient)) {
     return NextResponse.json({ error: "Enter a valid South African mobile number." }, { status: 400 });
   }
-  if (service === "electricity" && !/^\d{1,30}$/.test(recipient.replace(/[\s-]/g, ""))) {
-    return NextResponse.json({ error: "Enter a valid electricity meter number." }, { status: 400 });
+  if (service === "electricity" && (!/^\d{1,30}$/.test(meterNumber) || !isSouthAfricanMobile(recipient))) {
+    return NextResponse.json(
+      { error: "Enter a valid meter number and a South African mobile number for order updates." },
+      { status: 400 },
+    );
   }
-  if (service === "electricity" && amount < 11) {
-    return NextResponse.json({ error: "Electricity purchases start at R11." }, { status: 400 });
+  if (service === "electricity" && (amount < 11 || amount > 1000)) {
+    return NextResponse.json({ error: "Electricity purchases must be between R11 and R1,000." }, { status: 400 });
   }
   if (service === "airtime" && amount > 999) {
     return NextResponse.json({ error: "Airtime purchases cannot exceed R999." }, { status: 400 });
   }
 
-  const airtimeNetworks = ["mtn", "p-mtn", "vodacom", "p-vodacom", "cellc", "cell-c", "p-cellc", "telkom", "heita", "p-heita"];
+  const airtimeNetworks = ["mtn", "p-mtn", "vodacom", "p-vodacom", "cellc", "cell-c", "cell c", "p-cellc", "telkom", "heita", "p-heita"];
   if (service === "airtime" && !airtimeNetworks.includes(network)) {
     return NextResponse.json({ error: "Choose a supported mobile network." }, { status: 400 });
   }
@@ -92,7 +101,7 @@ export async function POST(request: NextRequest) {
       );
       const match = catalogue.products?.some(
         (item) =>
-          item.network.toLowerCase() === network &&
+          normaliseNetwork(item.network) === normaliseNetwork(network) &&
           Number(item.sellvalue ?? item.amount) === amount,
       );
       if (catalogue.status !== "success" || !match) {
@@ -122,7 +131,7 @@ export async function POST(request: NextRequest) {
     if (service === "electricity") {
       const meterCheck = await simcloudRequest<{
         status: string; supported?: boolean | null; message?: string;
-      }>(`/api/electricity.php?meter_number=${encodeURIComponent(recipient.replace(/[\s-]/g, ""))}`);
+      }>(`/api/electricity.php?meter_number=${encodeURIComponent(meterNumber)}`);
       if (meterCheck.status !== "success" || meterCheck.supported !== true) {
         return NextResponse.json(
           { error: meterCheck.message || "This meter could not be confirmed as supported." },
@@ -141,6 +150,7 @@ export async function POST(request: NextRequest) {
         customer_email: email,
         service,
         recipient: recipient || null,
+        meter_number: meterNumber || null,
         network: network || null,
         product_id: Number.isInteger(productId) && productId > 0 ? productId : null,
         amount,
@@ -175,8 +185,6 @@ export async function POST(request: NextRequest) {
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL;
     if (!siteUrl) throw new Error("NEXT_PUBLIC_SITE_URL is not configured.");
 
-    // If the provider times out, retain the pending reference for reconciliation.
-    // Do not assume Paystack rejected the request or create another charge.
     const payment = await initializePaystackTransaction({
       email,
       amountInCents: Math.round(amount * 100),
