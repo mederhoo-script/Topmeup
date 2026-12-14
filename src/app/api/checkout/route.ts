@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
   }
   const service = requestedService as Service;
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
-  const recipient = typeof input.recipient === "string" ? input.recipient.trim() : "";
+  const recipient = typeof input.recipient === "string" ? input.recipient.replace(/[\\s-]/g, "") : "";
   const meterNumber =
     typeof input.meterNumber === "string" ? input.meterNumber.replace(/[\s-]/g, "") : "";
   const network = typeof input.network === "string" ? input.network.trim().toLowerCase() : "";
