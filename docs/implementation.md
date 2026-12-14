@@ -13,22 +13,25 @@ South African customer-facing top-ups for airtime, data, electricity and availab
 - Poll SIMcloud status according to its documented minimum delay and backoff guidance.
 - Do not show a product as available until it is confirmed in the live SIMcloud catalogue.
 
+## SIMcloud endpoints currently integrated
+- `GET /api/data.php?products=1`: live mobile-data product catalogue.
+- `GET /api/vas.php`: live voucher catalogue.
+- `GET /api/electricity.php?meter_number=...`: electricity meter support check.
+- The public app endpoints are `GET /api/catalog` and `POST /api/electricity/validate`.
+- Airtime/data/electricity/voucher purchase routes are intentionally not exposed yet. They will be added behind verified payment and database idempotency.
+
 ## Environment
 Copy `.env.example` to `.env.local`. Configure Supabase public URL and anon key for auth/database access. Configure service role, SIMcloud and Paystack secrets only in server-side deployment environment variables.
 
 ## Database
 Run `supabase/schema.sql` in the Supabase SQL Editor. The initial schema separates payment and fulfilment status and intentionally does not grant browser clients permission to write transaction/provider records.
 
-## Deploy to Vercel
-1. Import `mederhoo-script/Topmeup` into Vercel.
-2. Use the Next.js framework preset.
-3. Add environment variables from `.env.example` to Preview and Production as appropriate.
-4. Deploy and verify `/api/health`.
-5. Configure the production site URL and payment webhook URL after payment routes are implemented.
+## Deployment
+The application is designed for Vercel. Deployment and environment configuration are handled by the repository owner.
 
 ## Remaining work before accepting real payments
-- Confirm exact SIMcloud endpoint payloads and response schemas from the current OpenAPI spec.
-- Build provider catalogue, meter validation and purchase/status adapters.
-- Implement order creation, Paystack initialize/verify/webhook routes and idempotency.
+- Add server-side transaction creation and idempotent purchase orchestration.
+- Implement Paystack initialize/verify/webhook routes with signature validation.
+- Add provider purchase and status adapters for airtime, data, electricity and VAS.
 - Add authenticated customer history, shareable request resolution and admin operations.
 - Add rate limiting, audit logs, alerting, refund/reconciliation workflows and end-to-end tests.
